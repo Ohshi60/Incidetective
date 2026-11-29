@@ -17,6 +17,11 @@ export interface InvestigationUsage {
   omitted: { findings: number; contextLogs: number; diagnostics: number };
 }
 
+/** The model an investigation will use, e.g. to record it before the run. */
+export function investigationModel(): string {
+  return ollamaSettings().model;
+}
+
 export async function investigateWithAI(
   report: InvestigationReport,
   logs: LogEntry[],
@@ -127,8 +132,25 @@ export async function investigateWithAI(
       : [];
   });
 
+  const findingEvidence = report.findings.flatMap((finding, index) => {
+    const id = `F${index + 1}`;
+    return validIds.has(id)
+      ? [
+          {
+            id,
+            service: finding.service,
+            level: finding.level,
+            pattern: finding.pattern,
+            message: finding.evidence[0]?.message ?? finding.pattern,
+          },
+        ]
+      : [];
+  });
+
   return {
     summary: result.summary,
+    model: chat.model,
+    findingEvidence,
     contextEvidence,
     missingEvidence,
     diagnosticEvidence,
