@@ -57,7 +57,7 @@ Request flow (all routes are in `src/app.ts`; `src/server.ts` only listens):
 
    The incident's service notes go in as `incident.setupNotes`. The answer has `ruledOut` (misleading evidence with reasons) before `hypotheses`: the model writes fields in schema order, so keep it first. `settleRuledOut()` resolves contradictions (hypothesis 1 wins; a later hypothesis resting only on ruled-out evidence is dropped).
 
-   Afterward it validates the response, drops any `evidenceIds` that weren't supplied, and keeps at most `MAX_EVIDENCE_IDS` (4) per hypothesis; the prompt asks for 1–3, since the small model fills whatever cap it's given. Input sizes and model options (`num_ctx` 4096, 300s timeout) are tuned for CPU inference on a small model (default `qwen3:4b-instruct`), so be careful about growing the prompt. Investigations are not persisted. Ollama failures return 502.
+   Afterward it validates the response, drops any `evidenceIds` that weren't supplied, and keeps at most `MAX_EVIDENCE_IDS` (4) per hypothesis; the prompt asks for 1–3, since the small model fills whatever cap it's given. Input sizes and model options (`num_ctx` 4096, 300s timeout; the call streams so Node fetch's 300 s header timeout doesn't cut off slow runs) are tuned for CPU inference on a small model (default `qwen3:4b-instruct`), so be careful about growing the prompt. Investigations are not persisted. Ollama failures return 502.
 
    The goal is to make the LLM provider swappable later. Ollama is the current backend, so keep new Ollama-specific code inside `src/ai/` instead of spreading it through routes or analysis.
 
