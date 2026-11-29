@@ -11,6 +11,7 @@ import { AIInvestigation } from "./AIInvestigation";
 import { useState } from "react";
 import { EvidenceUpload } from "./EvidenceUpload";
 import { ServiceNotes } from "./ServiceNotes";
+import { PromptPreview } from "./PromptPreview";
 
 interface IncidentDetailProps {
   incident: Incident;
@@ -19,6 +20,7 @@ interface IncidentDetailProps {
 
 export function IncidentDetail({ incident, onBack }: IncidentDetailProps) {
   const [evidenceVersion, setEvidenceVersion] = useState(0);
+  const [promptOpen, setPromptOpen] = useState(false);
 
   const {
     data: report,
@@ -117,6 +119,27 @@ export function IncidentDetail({ incident, onBack }: IncidentDetailProps) {
           <ServiceNotes service={incident.service} />
         </div>
       </details>
+
+      {/* What the next AI investigation sends to the model */}
+      {report && report.findings.length > 0 && (
+        <details
+          className="rounded-xl border"
+          onToggle={(event) => setPromptOpen(event.currentTarget.open)}
+        >
+          <summary className="cursor-pointer p-4 font-medium">
+            AI prompt
+            <span className="ml-2 text-sm font-normal text-muted-foreground">
+              — What the model sees
+            </span>
+          </summary>
+
+          <div className="border-t p-4">
+            {promptOpen && (
+              <PromptPreview key={evidenceVersion} incidentId={incident.id} />
+            )}
+          </div>
+        </details>
+      )}
 
       {/* Evidence uploads */}
       <details
