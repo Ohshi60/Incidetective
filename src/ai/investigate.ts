@@ -161,3 +161,46 @@ export function settleRuledOut(
     ),
   };
 }
+
+/** What an investigation would send to the model right now. */
+export interface InvestigationPromptPreview {
+  model: string;
+  numCtx: number;
+  numPredict: number;
+  system: string;
+  /** The evidence JSON, exactly as sent. */
+  user: string;
+  schema: object;
+  estimatedPromptTokens: number;
+  omitted: InvestigationUsage["omitted"];
+}
+
+/**
+ * Builds the prompt without calling the model, so the user can check what
+ * the AI sees (and what didn't fit) before trusting or running it.
+ */
+export function previewInvestigationPrompt(
+  report: InvestigationReport,
+  logs: LogEntry[],
+  diagnostics: Pick<DiagnosticEvidence, "fileName" | "content">[],
+  setupNotes = "",
+): InvestigationPromptPreview {
+  const settings = ollamaSettings();
+  const input = buildInvestigationInput(
+    report,
+    logs,
+    diagnostics,
+    settings,
+    setupNotes,
+  );
+  return {
+    model: settings.model,
+    numCtx: settings.numCtx,
+    numPredict: settings.numPredict,
+    system: input.system,
+    user: input.user,
+    schema: input.schema,
+    estimatedPromptTokens: input.estimatedPromptTokens,
+    omitted: input.omitted,
+  };
+}
