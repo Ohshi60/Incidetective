@@ -35,6 +35,12 @@ export const MAX_UPLOAD_MIB = 25;
 export function buildApp() {
   const app = Fastify({ logger: true });
 
+  // Background investigations; closing the app waits for them.
+  const running = new Set<Promise<unknown>>();
+  app.addHook("onClose", async () => {
+    await Promise.allSettled(running);
+  });
+
   app.register(multipart, {
     limits: {
       fileSize: MAX_UPLOAD_MIB * 1024 * 1024,
@@ -242,26 +248,32 @@ export function buildApp() {
         });
       }
 
+      const latest = await getLatestInvestigation(incident.id);
+      if (latest?.status === "running") {
+        return reply.code(409).send(latest);
+      }
+
       const setupNotes = await getServiceNotes(incident.service);
       const run = await startInvestigation(incident.id, investigationModel());
 
-      try {
-        const result = await investigateWithAI(report, logs, diagnostics, {
-          setupNotes,
-        });
-        await completeInvestigation(run.id, result);
-        return result;
-      } catch (error) {
-        req.log.error(error, "AI investigation failed");
-        await failInvestigation(
-          run.id,
-          error instanceof Error ? error.message : String(error),
-        );
+      // Runs in the background: CPU inference can take many minutes, longer
+      // than a proxy keeps a request open. The client polls the GET route.
+      const task = investigateWithAI(report, logs, diagnostics, { setupNotes })
+        .then((result) => completeInvestigation(run.id, result))
+        .catch(async (error: unknown) => {
+          req.log.error(error, "AI investigation failed");
+          await failInvestigation(
+            run.id,
+            error instanceof Error ? error.message : String(error),
+          );
+        })
+        .catch((error: unknown) => {
+          req.log.error(error, "Saving the failed investigation failed");
+        })
+        .finally(() => running.delete(task));
+      running.add(task);
 
-        return reply.code(502).send({
-          error: "AI investigation failed",
-        });
-      }
+      return reply.code(202).send(run);
     },
   );
 

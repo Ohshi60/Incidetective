@@ -76,17 +76,25 @@ describe("AI investigation runs", () => {
       url: `/incidents/${incidentId}/ai-investigation`,
     });
 
+  /** Wait for the background run to finish and return it. */
+  const finished = () =>
+    vi.waitFor(async () => {
+      const saved = (await latest()).json();
+      expect(saved.status).not.toBe("running");
+      return saved;
+    });
+
   it("returns 404 before the first investigation", async () => {
     expect((await latest()).statusCode).toBe(404);
   });
 
   it("saves a finished investigation with its cited findings", async () => {
     mockOllama(ok);
-    expect((await run()).statusCode).toBe(200);
+    const started = await run();
+    expect(started.statusCode).toBe(202);
+    expect(started.json()).toMatchObject({ status: "running", result: null });
 
-    const response = await latest();
-    expect(response.statusCode).toBe(200);
-    const saved = response.json();
+    const saved = await finished();
     expect(saved).toMatchObject({ status: "done", error: null });
     expect(new Date(saved.finishedAt).toISOString()).toBe(saved.finishedAt);
     expect(saved.result.summary).toBe("Redis refused connections.");
@@ -101,12 +109,30 @@ describe("AI investigation runs", () => {
   it("saves a failed investigation with the error", async () => {
     mockOllama(() => new Response("model not found", { status: 404 }));
     vi.spyOn(app.log, "error").mockImplementation(() => undefined);
-    expect((await run()).statusCode).toBe(502);
+    expect((await run()).statusCode).toBe(202);
 
-    const saved = (await latest()).json();
+    const saved = await finished();
     expect(saved.status).toBe("failed");
     expect(saved.result).toBeNull();
     expect(saved.error).toContain("HTTP 404");
+  });
+
+  it("refuses a second run while one is running", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn(
+      () => new Promise<Response>((resolve) => (answer = resolve)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    const first = await run();
+    const second = await run();
+    expect(second.statusCode).toBe(409);
+    expect(second.json().id).toBe(first.json().id);
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    answer(ok());
+    expect((await finished()).status).toBe("done");
   });
 
   it("marks runs left running by a stopped server as failed", async () => {

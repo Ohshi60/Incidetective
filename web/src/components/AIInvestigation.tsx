@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InvestigationReport } from "../../../shared/types/report";
 import {
@@ -6,6 +7,25 @@ import {
 } from "@/api/investigations";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+
+const POLL_MS = 3000;
+
+/** Seconds since `since`, updated every second; null when not given. */
+function useElapsedSeconds(since: string | null): number | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!since) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  if (!since) return null;
+  return Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
+}
+
+function formatDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0 ? `${minutes} min ${seconds % 60} s` : `${seconds} s`;
+}
 
 interface Props {
   report: InvestigationReport;
@@ -17,15 +37,21 @@ export function AIInvestigation({ report }: Props) {
   const saved = useQuery({
     queryKey,
     queryFn: () => fetchLatestInvestigation(report.incidentId),
+    // Poll while a run is in progress; it runs on the server in the background.
+    refetchInterval: (query) =>
+      query.state.data?.status === "running" ? POLL_MS : false,
   });
   const investigation = useMutation({
     mutationFn: () => runInvestigation(report.incidentId),
-    // The run is saved either way; reload it to show the result or error.
-    onSettled: () => queryClient.invalidateQueries({ queryKey }),
+    onSuccess: (run) => queryClient.setQueryData(queryKey, run),
   });
 
   const latest = saved.data;
   const result = latest?.status === "done" ? latest.result : null;
+  const isRunning = investigation.isPending || latest?.status === "running";
+  const elapsed = useElapsedSeconds(
+    latest?.status === "running" ? latest.createdAt : null,
+  );
 
   // One cited evidence item, resolved from its ID (F, C or D).
   const renderEvidence = (id: string) => {
@@ -66,13 +92,13 @@ export function AIInvestigation({ report }: Props) {
       </CardHeader>
       <CardContent className="space-y-4">
         <Button
-          disabled={investigation.isPending || report.findings.length === 0}
+          disabled={isRunning || report.findings.length === 0}
           onClick={() => investigation.mutate()}
         >
-          {investigation.isPending ? "Investigating..." : "Investigate with AI"}
+          {isRunning ? "Investigating..." : "Investigate with AI"}
         </Button>
 
-        {investigation.isPending && (
+        {isRunning && (
           <div
             role="status"
             aria-live="polite"
@@ -92,7 +118,8 @@ export function AIInvestigation({ report }: Props) {
               </p>
 
               <p className="text-xs text-muted-foreground">
-                Results will appear here when the request completes.
+                {elapsed !== null && `Running for ${formatDuration(elapsed)}. `}
+                It keeps running on the server if you leave this page.
               </p>
             </div>
           </div>
@@ -104,20 +131,26 @@ export function AIInvestigation({ report }: Props) {
           </p>
         )}
 
-        {!investigation.isPending && latest?.status === "failed" && (
+        {investigation.isError && (
+          <p role="alert" className="text-sm text-destructive">
+            {investigation.error.message}
+          </p>
+        )}
+
+        {!isRunning && latest?.status === "failed" && (
           <p role="alert" className="text-sm text-destructive">
             The last investigation failed: {latest.error}
           </p>
         )}
 
-        {!investigation.isPending && latest && result && (
+        {!isRunning && latest && result && (
           <p className="text-xs text-muted-foreground">
             Generated {new Date(latest.createdAt).toLocaleString()} with{" "}
             {latest.model}.
           </p>
         )}
 
-        {!investigation.isPending && result && (
+        {!isRunning && result && (
           <div className="space-y-4">
             <p className="text-sm">{result.summary}</p>
             {result.hypotheses.map((h, index) => (

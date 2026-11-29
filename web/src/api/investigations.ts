@@ -1,7 +1,4 @@
-import type {
-  AIInvestigation,
-  SavedInvestigation,
-} from "../../../shared/types/analysis";
+import type { SavedInvestigation } from "../../../shared/types/analysis";
 
 const url = (incidentId: string) =>
   `/api/incidents/${incidentId}/ai-investigation`;
@@ -18,11 +15,15 @@ export async function fetchLatestInvestigation(
   return response.json();
 }
 
+/**
+ * Starts a background investigation and returns the running run (also when
+ * one was already running: the API answers 409 with that run).
+ */
 export async function runInvestigation(
   incidentId: string,
-): Promise<AIInvestigation> {
+): Promise<SavedInvestigation> {
   const response = await fetch(url(incidentId), { method: "POST" });
-  if (!response.ok) {
+  if (!response.ok && response.status !== 409) {
     throw new Error(`AI request failed: ${response.status}`);
   }
   return response.json();
