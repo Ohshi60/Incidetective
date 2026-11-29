@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import type { SavedInvestigation } from "../shared/types/analysis.js";
 import { buildApp } from "../src/app.js";
 import { db } from "../src/db/client.js";
 import { incidents, investigations, logs } from "../src/db/schema.js";
@@ -21,7 +30,10 @@ const answer = {
 };
 
 function mockOllama(response: () => Response) {
-  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(response())));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(response())),
+  );
   vi.spyOn(console, "log").mockImplementation(() => undefined);
 }
 
@@ -79,7 +91,7 @@ describe("AI investigation runs", () => {
   /** Wait for the background run to finish and return it. */
   const finished = () =>
     vi.waitFor(async () => {
-      const saved = (await latest()).json();
+      const saved = (await latest()).json<SavedInvestigation>();
       expect(saved.status).not.toBe("running");
       return saved;
     });
@@ -96,9 +108,11 @@ describe("AI investigation runs", () => {
 
     const saved = await finished();
     expect(saved).toMatchObject({ status: "done", error: null });
-    expect(new Date(saved.finishedAt).toISOString()).toBe(saved.finishedAt);
-    expect(saved.result.summary).toBe("Redis refused connections.");
-    expect(saved.result.findingEvidence).toEqual([
+    expect(new Date(saved.finishedAt ?? "").toISOString()).toBe(
+      saved.finishedAt,
+    );
+    expect(saved.result?.summary).toBe("Redis refused connections.");
+    expect(saved.result?.findingEvidence).toEqual([
       expect.objectContaining({
         id: "F1",
         message: "connect ECONNREFUSED 10.0.0.5:6379",
@@ -128,7 +142,9 @@ describe("AI investigation runs", () => {
     const first = await run();
     const second = await run();
     expect(second.statusCode).toBe(409);
-    expect(second.json().id).toBe(first.json().id);
+    expect(second.json<SavedInvestigation>().id).toBe(
+      first.json<SavedInvestigation>().id,
+    );
 
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     answer(ok());
