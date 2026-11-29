@@ -71,7 +71,10 @@ export async function ollamaJsonChat(
     signal: AbortSignal.timeout(settings.timeoutMs),
     body: JSON.stringify({
       model,
-      stream: false,
+      // Streamed so headers and tokens keep arriving: a non-streaming call
+      // sends nothing until the answer is done, and Node's fetch gives up
+      // after 300 s without response headers (slow CPU inference).
+      stream: true,
       think: false,
       format: request.schema,
       options: {
@@ -101,15 +104,7 @@ export async function ollamaJsonChat(
     );
   }
 
-  const data = (await response.json()) as {
-    message?: { content?: string };
-    done_reason?: string;
-    total_duration?: number;
-    prompt_eval_count?: number;
-    prompt_eval_duration?: number;
-    eval_count?: number;
-    eval_duration?: number;
-  };
+  const { content, data } = await readChatStream(response);
 
   console.log("Ollama performance:", {
     model,
@@ -128,15 +123,62 @@ export async function ollamaJsonChat(
     );
   }
 
-  if (!data.message?.content) {
+  if (!content) {
     throw new Error("Empty Ollama response");
   }
 
   return {
-    json: JSON.parse(data.message.content),
+    json: JSON.parse(content),
     model,
     totalSeconds: (data.total_duration ?? 0) / 1e9,
     promptTokens: data.prompt_eval_count,
     outputTokens: data.eval_count,
   };
+}
+
+/** Final chunk of an Ollama chat stream (stats are only on this one). */
+interface ChatStreamDone {
+  done_reason?: string;
+  total_duration?: number;
+  prompt_eval_count?: number;
+  prompt_eval_duration?: number;
+  eval_count?: number;
+  eval_duration?: number;
+}
+
+/**
+ * Reads Ollama's newline-delimited JSON stream: joins the message content of
+ * every chunk and returns the stats from the last one.
+ */
+export async function readChatStream(
+  response: Response,
+): Promise<{ content: string; data: ChatStreamDone }> {
+  if (!response.body) throw new Error("Empty Ollama response");
+
+  let content = "";
+  let data: ChatStreamDone = {};
+  let buffered = "";
+  const decoder = new TextDecoder();
+
+  const handleLine = (line: string) => {
+    if (!line.trim()) return;
+    const chunk = JSON.parse(line) as ChatStreamDone & {
+      message?: { content?: string };
+      error?: string;
+    };
+    // Errors after the stream started arrive as a chunk, not an HTTP status.
+    if (chunk.error) throw new Error(`Ollama error: ${chunk.error}`);
+    content += chunk.message?.content ?? "";
+    data = chunk;
+  };
+
+  for await (const bytes of response.body) {
+    buffered += decoder.decode(bytes, { stream: true });
+    const lines = buffered.split("\n");
+    buffered = lines.pop() ?? "";
+    lines.forEach(handleLine);
+  }
+  handleLine(buffered + decoder.decode());
+
+  return { content, data };
 }
