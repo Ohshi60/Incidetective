@@ -39,6 +39,19 @@ export interface AIInvestigation {
     evidenceIds: string[];
     nextStep: string;
   }[];
+  /** Model that produced the answer. */
+  model: string;
+  /**
+   * The findings sent as F1..Fn, so a saved investigation still shows them
+   * after more logs change the report.
+   */
+  findingEvidence: {
+    id: string;
+    service: string;
+    level: LogGroup["level"];
+    pattern: string;
+    message: string;
+  }[];
   contextEvidence: {
     id: string;
     timestamp: string;
@@ -52,4 +65,18 @@ export interface AIInvestigation {
     fileName: string;
     excerpt: string;
   }[];
+}
+
+/** A saved AI investigation run. */
+export interface SavedInvestigation {
+  id: string;
+  incidentId: string;
+  status: "running" | "done" | "failed";
+  model: string;
+  /** Set when status is "done". */
+  result: AIInvestigation | null;
+  /** Set when status is "failed". */
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
 }

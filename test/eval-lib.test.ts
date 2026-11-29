@@ -118,6 +118,8 @@ describe("appCitedText", () => {
     };
     const investigation: AIInvestigation = {
       summary: "",
+      model: "test",
+      findingEvidence: [],
       ruledOut: [],
       hypotheses: [
         {
@@ -178,6 +180,8 @@ describe("appEvidenceFocus", () => {
     hypotheses: AIInvestigation["hypotheses"],
   ): AIInvestigation => ({
     summary: "",
+    model: "test",
+    findingEvidence: [],
     ruledOut: [],
     hypotheses,
     contextEvidence: [],

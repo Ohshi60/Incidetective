@@ -11,7 +11,13 @@ import { generateReport } from "./analysis/reports/generate-report.js";
 import multipart from "@fastify/multipart";
 import { ingestLogs } from "./evidence/log-ingestion.js";
 import { LogImportError } from "./evidence/log-import.js";
-import { investigateWithAI } from "./ai/investigate.js";
+import { investigateWithAI, investigationModel } from "./ai/investigate.js";
+import {
+  completeInvestigation,
+  failInvestigation,
+  getLatestInvestigation,
+  startInvestigation,
+} from "./investigations/investigation-store.js";
 import {
   MAX_SERVICE_NOTES_CHARS,
   getServiceNotes,
@@ -237,18 +243,41 @@ export function buildApp() {
       }
 
       const setupNotes = await getServiceNotes(incident.service);
+      const run = await startInvestigation(incident.id, investigationModel());
 
       try {
-        return await investigateWithAI(report, logs, diagnostics, {
+        const result = await investigateWithAI(report, logs, diagnostics, {
           setupNotes,
         });
+        await completeInvestigation(run.id, result);
+        return result;
       } catch (error) {
         req.log.error(error, "AI investigation failed");
+        await failInvestigation(
+          run.id,
+          error instanceof Error ? error.message : String(error),
+        );
 
         return reply.code(502).send({
           error: "AI investigation failed",
         });
       }
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    "/incidents/:id/ai-investigation",
+    async (req, reply) => {
+      const incident = await getIncident(req.params.id);
+      if (!incident) {
+        return reply.code(404).send({ error: "Incident not found" });
+      }
+
+      const latest = await getLatestInvestigation(incident.id);
+      if (!latest) {
+        return reply.code(404).send({ error: "No investigation yet" });
+      }
+      return latest;
     },
   );
 

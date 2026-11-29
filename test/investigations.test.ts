@@ -1,0 +1,120 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildApp } from "../src/app.js";
+import { db } from "../src/db/client.js";
+import { incidents, investigations, logs } from "../src/db/schema.js";
+import {
+  failInterruptedInvestigations,
+  startInvestigation,
+} from "../src/investigations/investigation-store.js";
+
+const answer = {
+  summary: "Redis refused connections.",
+  ruledOut: [],
+  hypotheses: [
+    {
+      cause: "Redis is down",
+      evidenceIds: ["F1"],
+      nextStep: "Check the Redis container",
+      missingEvidence: [],
+    },
+  ],
+};
+
+function mockOllama(response: () => Response) {
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(response())));
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+}
+
+const ok = () =>
+  new Response(
+    JSON.stringify({
+      message: { content: JSON.stringify(answer) },
+      done: true,
+      done_reason: "stop",
+    }),
+  );
+
+describe("AI investigation runs", () => {
+  const app = buildApp();
+  let incidentId: string;
+
+  beforeEach(async () => {
+    await db.delete(incidents);
+    const [incident] = await db
+      .insert(incidents)
+      .values({
+        title: "Sessions failing",
+        service: "auth",
+        severity: "high",
+        description: "Users are logged out",
+      })
+      .returning();
+    incidentId = incident!.id;
+    await db.insert(logs).values({
+      incidentId,
+      timestamp: "2026-01-01T10:00:00.000Z",
+      service: "auth",
+      level: "error",
+      message: "connect ECONNREFUSED 10.0.0.5:6379",
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const latest = () =>
+    app.inject({ url: `/incidents/${incidentId}/ai-investigation` });
+  const run = () =>
+    app.inject({
+      method: "POST",
+      url: `/incidents/${incidentId}/ai-investigation`,
+    });
+
+  it("returns 404 before the first investigation", async () => {
+    expect((await latest()).statusCode).toBe(404);
+  });
+
+  it("saves a finished investigation with its cited findings", async () => {
+    mockOllama(ok);
+    expect((await run()).statusCode).toBe(200);
+
+    const response = await latest();
+    expect(response.statusCode).toBe(200);
+    const saved = response.json();
+    expect(saved).toMatchObject({ status: "done", error: null });
+    expect(new Date(saved.finishedAt).toISOString()).toBe(saved.finishedAt);
+    expect(saved.result.summary).toBe("Redis refused connections.");
+    expect(saved.result.findingEvidence).toEqual([
+      expect.objectContaining({
+        id: "F1",
+        message: "connect ECONNREFUSED 10.0.0.5:6379",
+      }),
+    ]);
+  });
+
+  it("saves a failed investigation with the error", async () => {
+    mockOllama(() => new Response("model not found", { status: 404 }));
+    vi.spyOn(app.log, "error").mockImplementation(() => undefined);
+    expect((await run()).statusCode).toBe(502);
+
+    const saved = (await latest()).json();
+    expect(saved.status).toBe("failed");
+    expect(saved.result).toBeNull();
+    expect(saved.error).toContain("HTTP 404");
+  });
+
+  it("marks runs left running by a stopped server as failed", async () => {
+    await startInvestigation(incidentId, "qwen3:4b-instruct");
+    expect(await failInterruptedInvestigations()).toBe(1);
+
+    const [row] = await db.select().from(investigations);
+    expect(row?.status).toBe("failed");
+    expect(row?.error).toMatch(/server restarted/);
+  });
+});

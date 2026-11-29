@@ -5,7 +5,10 @@ import {
   text,
   timestamp,
   pgEnum,
+  jsonb,
+  index,
 } from "drizzle-orm/pg-core";
+import type { AIInvestigation } from "../../shared/types/analysis.js";
 
 export const severityEnum = pgEnum("severity", [
   "low",
@@ -79,3 +82,37 @@ export const serviceNotes = pgTable("service_notes", {
     .notNull()
     .defaultNow(),
 });
+
+export const investigationStatusEnum = pgEnum("investigation_status", [
+  "running",
+  "done",
+  "failed",
+]);
+
+/** AI investigation runs. The newest one per incident is shown in the UI. */
+export const investigations = pgTable(
+  "investigations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    incidentId: uuid("incident_id")
+      .notNull()
+      .references(() => incidents.id, { onDelete: "cascade" }),
+    status: investigationStatusEnum("status").notNull().default("running"),
+    model: varchar("model", { length: 255 }).notNull(),
+    result: jsonb("result").$type<AIInvestigation>(),
+    error: text("error"),
+    createdAt: timestamp("created_at", {
+      withTimezone: true,
+      mode: "string",
+    })
+      .notNull()
+      .defaultNow(),
+    finishedAt: timestamp("finished_at", {
+      withTimezone: true,
+      mode: "string",
+    }),
+  },
+  (t) => [
+    index("investigations_incident_created_idx").on(t.incidentId, t.createdAt),
+  ],
+);
