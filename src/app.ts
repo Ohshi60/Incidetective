@@ -11,10 +11,7 @@ import { generateReport } from "./analysis/reports/generate-report.js";
 import multipart from "@fastify/multipart";
 import { ingestLogs } from "./evidence/log-ingestion.js";
 import { LogImportError } from "./evidence/log-import.js";
-import {
-  investigateWithAI,
-  previewInvestigationPrompt,
-} from "./ai/investigate.js";
+import { investigateWithAI } from "./ai/investigate.js";
 import {
   MAX_SERVICE_NOTES_CHARS,
   getServiceNotes,
@@ -24,6 +21,7 @@ import {
   addDiagnosticEvidence,
   fetchDiagnosticEvidence,
 } from "./evidence/diagnostic-store.js";
+import { previewInvestigationPrompt } from "./ai/investigate.js";
 
 /** Largest log or diagnostic file accepted. Keep web/nginx.conf's
  * client_max_body_size above it. */
@@ -255,32 +253,6 @@ export function buildApp() {
     },
   );
 
-  // The prompt an investigation would send now, for the "AI prompt" panel.
-  app.get<{ Params: { id: string } }>(
-    "/incidents/:id/ai-investigation/prompt",
-    async (req, reply) => {
-      const incident = await getIncident(req.params.id);
-      if (!incident) {
-        return reply.code(404).send({ error: "Incident not found" });
-      }
-
-      const logs = await fetchIncidentLogs(incident.id);
-      const report = generateReport(incident, logs);
-      if (report.findings.length === 0) {
-        return reply.code(400).send({
-          error: "No errors, warnings or notable info lines to investigate",
-        });
-      }
-
-      return previewInvestigationPrompt(
-        report,
-        logs,
-        await fetchDiagnosticEvidence(incident.id),
-        await getServiceNotes(incident.service),
-      );
-    },
-  );
-
   app.get<{ Params: { service: string } }>(
     "/services/:service/notes",
     async (req) => ({
@@ -306,6 +278,32 @@ export function buildApp() {
     async (req) => {
       await setServiceNotes(req.params.service, req.body.notes);
       return { service: req.params.service, notes: req.body.notes };
+    },
+  );
+
+  // The prompt an investigation would send now, for the "AI prompt" panel.
+  app.get<{ Params: { id: string } }>(
+    "/incidents/:id/ai-investigation/prompt",
+    async (req, reply) => {
+      const incident = await getIncident(req.params.id);
+      if (!incident) {
+        return reply.code(404).send({ error: "Incident not found" });
+      }
+
+      const logs = await fetchIncidentLogs(incident.id);
+      const report = generateReport(incident, logs);
+      if (report.findings.length === 0) {
+        return reply.code(400).send({
+          error: "No errors, warnings or notable info lines to investigate",
+        });
+      }
+
+      return previewInvestigationPrompt(
+        report,
+        logs,
+        await fetchDiagnosticEvidence(incident.id),
+        await getServiceNotes(incident.service),
+      );
     },
   );
 
