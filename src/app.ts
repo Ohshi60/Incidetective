@@ -11,7 +11,13 @@ import { generateReport } from "./analysis/reports/generate-report.js";
 import multipart from "@fastify/multipart";
 import { ingestLogs } from "./evidence/log-ingestion.js";
 import { LogImportError } from "./evidence/log-import.js";
-import { investigateWithAI } from "./ai/investigate.js";
+import { investigateWithAI, investigationModel } from "./ai/investigate.js";
+import {
+  completeInvestigation,
+  failInvestigation,
+  getLatestInvestigation,
+  startInvestigation,
+} from "./investigations/investigation-store.js";
 import {
   MAX_SERVICE_NOTES_CHARS,
   getServiceNotes,
@@ -28,6 +34,12 @@ export const MAX_UPLOAD_MIB = 25;
 
 export function buildApp() {
   const app = Fastify({ logger: true });
+
+  // Background investigations; closing the app waits for them.
+  const running = new Set<Promise<unknown>>();
+  app.addHook("onClose", async () => {
+    await Promise.allSettled(running);
+  });
 
   app.register(multipart, {
     limits: {
@@ -236,19 +248,48 @@ export function buildApp() {
         });
       }
 
-      const setupNotes = await getServiceNotes(incident.service);
-
-      try {
-        return await investigateWithAI(report, logs, diagnostics, {
-          setupNotes,
-        });
-      } catch (error) {
-        req.log.error(error, "AI investigation failed");
-
-        return reply.code(502).send({
-          error: "AI investigation failed",
-        });
+      const latest = await getLatestInvestigation(incident.id);
+      if (latest?.status === "running") {
+        return reply.code(409).send(latest);
       }
+
+      const setupNotes = await getServiceNotes(incident.service);
+      const run = await startInvestigation(incident.id, investigationModel());
+
+      // Runs in the background: CPU inference can take many minutes, longer
+      // than a proxy keeps a request open. The client polls the GET route.
+      const task = investigateWithAI(report, logs, diagnostics, { setupNotes })
+        .then((result) => completeInvestigation(run.id, result))
+        .catch(async (error: unknown) => {
+          req.log.error(error, "AI investigation failed");
+          await failInvestigation(
+            run.id,
+            error instanceof Error ? error.message : String(error),
+          );
+        })
+        .catch((error: unknown) => {
+          req.log.error(error, "Saving the failed investigation failed");
+        })
+        .finally(() => running.delete(task));
+      running.add(task);
+
+      return reply.code(202).send(run);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    "/incidents/:id/ai-investigation",
+    async (req, reply) => {
+      const incident = await getIncident(req.params.id);
+      if (!incident) {
+        return reply.code(404).send({ error: "Incident not found" });
+      }
+
+      const latest = await getLatestInvestigation(incident.id);
+      if (!latest) {
+        return reply.code(404).send({ error: "No investigation yet" });
+      }
+      return latest;
     },
   );
 

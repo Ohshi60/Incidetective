@@ -1,46 +1,67 @@
-import { useMutation } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InvestigationReport } from "../../../shared/types/report";
-import type { AIInvestigation as AIResult } from "../../../shared/types/analysis";
+import {
+  fetchLatestInvestigation,
+  runInvestigation,
+} from "@/api/investigations";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
+
+const POLL_MS = 3000;
+
+/** Seconds since `since`, updated every second; null when not given. */
+function useElapsedSeconds(since: string | null): number | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!since) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  if (!since) return null;
+  return Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
+}
+
+function formatDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0 ? `${minutes} min ${seconds % 60} s` : `${seconds} s`;
+}
 
 interface Props {
   report: InvestigationReport;
 }
 
 export function AIInvestigation({ report }: Props) {
+  const queryClient = useQueryClient();
+  const queryKey = ["investigation", report.incidentId];
+  const saved = useQuery({
+    queryKey,
+    queryFn: () => fetchLatestInvestigation(report.incidentId),
+    // Poll while a run is in progress; it runs on the server in the background.
+    refetchInterval: (query) =>
+      query.state.data?.status === "running" ? POLL_MS : false,
+  });
   const investigation = useMutation({
-    mutationFn: async (): Promise<AIResult> => {
-      const response = await fetch(
-        `/api/incidents/${report.incidentId}/ai-investigation`,
-        { method: "POST" },
-      );
-
-      if (!response.ok) {
-        throw new Error(`Ai request failed: ${response.status}`);
-      }
-
-      return response.json();
-    },
+    mutationFn: () => runInvestigation(report.incidentId),
+    onSuccess: (run) => queryClient.setQueryData(queryKey, run),
   });
 
-  // One cited evidence item, resolved from its ID (F, C/I or D).
+  const latest = saved.data;
+  const result = latest?.status === "done" ? latest.result : null;
+  const isRunning = investigation.isPending || latest?.status === "running";
+  const elapsed = useElapsedSeconds(
+    latest?.status === "running" ? latest.createdAt : null,
+  );
+
+  // One cited evidence item, resolved from its ID (F, C or D).
   const renderEvidence = (id: string) => {
-    const context = investigation.data?.contextEvidence.find(
-      (log) => log.id === id,
-    );
-    const diagnostic = investigation.data?.diagnosticEvidence.find(
+    const context = result?.contextEvidence.find((log) => log.id === id);
+    const diagnostic = result?.diagnosticEvidence.find(
       (file) => file.id === id,
     );
-    const findingIndex = /^F\d+$/.test(id) ? Number(id.slice(1)) - 1 : -1;
+    const finding = result?.findingEvidence.find((f) => f.id === id);
 
-    const finding = report.findings[findingIndex];
-
-    const message =
-      diagnostic?.excerpt ??
-      context?.message ??
-      finding?.evidence[0]?.message ??
-      finding?.pattern;
+    const message = diagnostic?.excerpt ?? context?.message ?? finding?.message;
 
     if (!message) return null;
 
@@ -52,7 +73,7 @@ export function AIInvestigation({ report }: Props) {
             {diagnostic
               ? `${diagnostic.fileName} · diagnostic file`
               : `${context?.service ?? finding?.service} · ${
-                  context ? context.level : (finding?.level ?? "error")
+                  context?.level ?? finding?.level
                 }`}
           </span>
         </div>
@@ -71,13 +92,13 @@ export function AIInvestigation({ report }: Props) {
       </CardHeader>
       <CardContent className="space-y-4">
         <Button
-          disabled={investigation.isPending || report.findings.length === 0}
+          disabled={isRunning || report.findings.length === 0}
           onClick={() => investigation.mutate()}
         >
-          {investigation.isPending ? "Investigating..." : "Investigate with AI"}
+          {isRunning ? "Investigating..." : "Investigate with AI"}
         </Button>
 
-        {investigation.isPending && (
+        {isRunning && (
           <div
             role="status"
             aria-live="polite"
@@ -97,10 +118,17 @@ export function AIInvestigation({ report }: Props) {
               </p>
 
               <p className="text-xs text-muted-foreground">
-                Results will appear here when the request completes.
+                {elapsed !== null && `Running for ${formatDuration(elapsed)}. `}
+                It keeps running on the server if you leave this page.
               </p>
             </div>
           </div>
+        )}
+
+        {saved.isError && (
+          <p role="alert" className="text-sm text-destructive">
+            {saved.error.message}
+          </p>
         )}
 
         {investigation.isError && (
@@ -109,10 +137,23 @@ export function AIInvestigation({ report }: Props) {
           </p>
         )}
 
-        {investigation.data && (
+        {!isRunning && latest?.status === "failed" && (
+          <p role="alert" className="text-sm text-destructive">
+            The last investigation failed: {latest.error}
+          </p>
+        )}
+
+        {!isRunning && latest && result && (
+          <p className="text-xs text-muted-foreground">
+            Generated {new Date(latest.createdAt).toLocaleString()} with{" "}
+            {latest.model}.
+          </p>
+        )}
+
+        {!isRunning && result && (
           <div className="space-y-4">
-            <p className="text-sm">{investigation.data.summary}</p>
-            {investigation.data.hypotheses.map((h, index) => (
+            <p className="text-sm">{result.summary}</p>
+            {result.hypotheses.map((h, index) => (
               <div key={index} className="space-y-2 rounded-lg border p-4">
                 <h4 className="font-semibold">Hypothesis {index + 1}</h4>
                 <p className="text-sm">{h.cause}</p>
@@ -139,14 +180,14 @@ export function AIInvestigation({ report }: Props) {
               </div>
             ))}
 
-            {investigation.data.ruledOut.length > 0 && (
+            {result.ruledOut.length > 0 && (
               <div className="space-y-3 rounded-lg border p-4">
                 <h3 className="font-semibold">Ruled out</h3>
                 <p className="text-sm text-muted-foreground">
                   Evidence that looks alarming but the AI judged unrelated to
                   the problem.
                 </p>
-                {investigation.data.ruledOut.map((item, index) => (
+                {result.ruledOut.map((item, index) => (
                   <details key={index} className="rounded-md border p-3">
                     <summary className="cursor-pointer text-sm">
                       {item.reason}
@@ -159,7 +200,7 @@ export function AIInvestigation({ report }: Props) {
               </div>
             )}
 
-            {investigation.data.missingEvidence.length > 0 && (
+            {result.missingEvidence.length > 0 && (
               <div className="rounded-lg border p-4 space-y-3">
                 <h3 className="font-semibold">
                   Suggested Follow-up Investigations
@@ -171,7 +212,7 @@ export function AIInvestigation({ report }: Props) {
                 </p>
 
                 <ul className="list-disc space-y-2 pl-5">
-                  {investigation.data.missingEvidence.map((request, index) => (
+                  {result.missingEvidence.map((request, index) => (
                     <li key={index} className="text-sm">
                       {request}
                     </li>
