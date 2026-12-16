@@ -17,24 +17,24 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@agentix-e/drain-ts": "^1.1.1",
-    "@fastify/multipart": "^10.1.9",
+    "@agentix-e/drain-ts": "^1.1.2",
+    "@fastify/multipart": "^10.1.10",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.9",
     "pg": "^8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@testcontainers/postgresql": "^12.2.2",
-    "@types/node": "^22.20.6",
+    "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
-    "eslint": "^10.15.0",
-    "globals": "^17.14.0",
-    "tsx": "^4.23.15",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "tsx": "^4.23.16",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.74.0",
-    "vitest": "^5.1.1"
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
   }
 }
